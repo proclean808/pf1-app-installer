@@ -91,11 +91,11 @@ function inject(html, id, color, initials) {
     };
   }, isIOS ? 1200 : 900);
 })();
-</script>`;
+<\/script>`;
   const tags = `<link rel="manifest" href="/apps/${id}/manifest.webmanifest">
 <meta name="theme-color" content="${color}">
 <link rel="apple-touch-icon" href="/apps/${id}/icon-192.png">
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');<\/script>
 ${prompt}`;
   return html.replace(/<head[^>]*>/i, m => m + tags);
 }
@@ -148,12 +148,37 @@ async function render() {
       <div><strong>${a.name}</strong><br><small>${a.id}</small></div>
       <div>
         <button onclick="openApp('${a.id}')">Open</button>
+        <button class="secondary" onclick="bundleApp('${a.id}')">Bundle</button>
         <button class="secondary" onclick="removeApp('${a.id}')">Remove</button>
       </div>
     </div>`).join('');
 }
 
 async function openApp(id) { location.href = `/apps/${id}/`; }
+
+async function bundleApp(id) {
+  const c = await openCache();
+  const keys = await c.keys();
+  const files = [];
+  for (const k of keys) {
+    if (!k.url.includes(`/apps/${id}/`)) continue;
+    const res = await c.match(k);
+    const blob = await res.blob();
+    const name = k.url.split(`/apps/${id}/`)[1] || 'file';
+    files.push({ name, blob });
+  }
+  if (!files.length) return alert('Nothing to bundle');
+  const JSZip = (await import('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js')).default;
+  const zip = new JSZip();
+  for (const f of files) zip.file(f.name, f.blob);
+  zip.file('README.txt', 'Unzip and serve as a static site. Relative paths.\n');
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = id + '.zip';
+  a.click();
+}
+
 async function removeApp(id) {
   const c = await openCache();
   const keys = await c.keys();
@@ -182,6 +207,42 @@ document.getElementById('importBtn').onclick = async () => {
 };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+
+// Launcher install sheet
+(function(){
+  if (window.matchMedia('(display-mode: standalone)').matches) return;
+  const KEY = 'pf1-dismiss-/';
+  const dismissed = localStorage.getItem(KEY);
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const days = isIOS ? 14 : 3;
+  if (dismissed && Date.now() - Number(dismissed) < days*864e5) return;
+  let deferred;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; });
+  setTimeout(() => {
+    const root = document.createElement('div');
+    root.attachShadow({mode:'open'});
+    root.shadowRoot.innerHTML = `
+      <style>
+        .sheet { position:fixed; bottom:0; left:0; right:0; background:#161616; color:#eee; padding:1.2rem; border-radius:16px 16px 0 0; box-shadow:0 -4px 20px rgba(0,0,0,.5); font-family:system-ui; z-index:99999; }
+        button { margin:0.4rem; padding:0.6rem 1.2rem; border:0; border-radius:8px; font:inherit; }
+        .primary { background:#a3b18a; color:#000; }
+        .secondary { background:#333; color:#eee; }
+      </style>
+      <div class="sheet">
+        <p>Install PF1 Apps?</p>
+        ${isIOS ? '<p>Tap Share → Add to Home Screen</p>' : ''}
+        <button class="primary" id="install">Install</button>
+        <button class="secondary" id="later">Not now</button>
+      </div>`;
+    document.body.appendChild(root);
+    root.shadowRoot.getElementById('later').onclick = () => { localStorage.setItem(KEY, Date.now()); root.remove(); };
+    root.shadowRoot.getElementById('install').onclick = async () => {
+      if (deferred) { deferred.prompt(); const r = await deferred.userChoice; if (r.outcome === 'accepted') localStorage.setItem(KEY, 'installed'); }
+      root.remove();
+    };
+  }, isIOS ? 1200 : 900);
+})();
+
 render();
 </script>
 </body>
