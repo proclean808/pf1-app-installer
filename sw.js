@@ -20,8 +20,12 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (url.pathname.startsWith('/apps/')) {
+    let path = url.pathname;
+    if (path.endsWith('/')) path += 'index.html';
+    else if (!path.includes('.')) path += '/index.html';
+    const req = new Request(url.origin + path, e.request);
     e.respondWith(
-      caches.open(APPS).then(c => c.match(e.request).then(r => r || fetch(e.request)))
+      caches.open(APPS).then(c => c.match(req).then(r => r || c.match(e.request).then(r2 => r2 || fetch(e.request))))
     );
     return;
   }
