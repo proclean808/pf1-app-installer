@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PF1 Apps</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0A0A0B">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<style>
+  :root { --bg: #0A0A0B; --fg: #F4F4F5; --accent: #a3b18a; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { padding: 1.5rem; border-bottom: 1px solid #222; }
+  h1 { margin: 0; font-size: 1.4rem; }
+  main { padding: 1.5rem; max-width: 720px; margin: 0 auto; }
+  .card { background: #161616; border-radius: 12px; padding: 1rem; margin: 0.75rem 0; }
+  button, input, textarea { font: inherit; }
+  button { background: var(--accent); color: #000; border: 0; padding: 0.6rem 1rem; border-radius: 8px; cursor: pointer; }
+  button.secondary { background: #333; color: var(--fg); }
+  textarea { width: 100%; min-height: 120px; background: #111; color: var(--fg); border: 1px solid #333; border-radius: 8px; padding: 0.5rem; }
+  #list { display: grid; gap: 0.75rem; }
+  .app { display: flex; justify-content: space-between; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PF1 Apps</h1>
+  <p style="margin:0.3rem 0 0; opacity:0.7; font-size:0.9rem;">Import HTML artifacts → standalone installable apps</p>
+</header>
+<main>
+  <div class="card">
+    <h2 style="margin-top:0">Import</h2>
+    <input type="file" id="file" accept=".html,text/html">
+    <p>or paste HTML / enter a CORS URL</p>
+    <textarea id="paste" placeholder="Paste HTML or https://..."></textarea>
+    <button id="importBtn">Import</button>
+  </div>
+  <div id="list"></div>
+</main>
+<script>
+const APPS = 'pf1-apps';
+const REG = '/apps/registry.json';
+
+async function openCache() { return await caches.open(APPS); }
+
+async function getRegistry() {
+  const c = await openCache();
+  const r = await c.match(REG);
+  return r ? await r.json() : [];
+}
+
+async function saveRegistry(list) {
+  const c = await openCache();
+  await c.put(REG, new Response(JSON.stringify(list), { headers: { 'Content-Type': 'application/json' } }));
+}
+
+function slug(s) { return (s || 'app').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24) || 'app'; }
+
+function inject(html, id, color, initials) {
+  const prompt = `<script>
+(function(){
+  if (window.matchMedia('(display-mode: standalone)').matches) return;
+  const KEY = 'pf1-dismiss-' + location.pathname;
+  const dismissed = localStorage.getItem(KEY);
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const days = isIOS ? 14 : 3;
+  if (dismissed && Date.now() - Number(dismissed) < days*864e5) return;
+  let deferred;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; });
+  setTimeout(() => {
+    const root = document.createElement('div');
+    root.attachShadow({mode:'open'});
+    root.shadowRoot.innerHTML = \`
+      <style>
+        .sheet { position:fixed; bottom:0; left:0; right:0; background:#161616; color:#eee; padding:1.2rem; border-radius:16px 16px 0 0; box-shadow:0 -4px 20px rgba(0,0,0,.5); font-family:system-ui; z-index:99999; }
+        button { margin:0.4rem; padding:0.6rem 1.2rem; border:0; border-radius:8px; font:inherit; }
+        .primary { background:#a3b18a; color:#000; }
+        .secondary { background:#333; color:#eee; }
+      </style>
+      <div class="sheet">
+        <p>Install this app?</p>
+        \${isIOS ? '<p>Tap Share → Add to Home Screen</p>' : ''}
+        <button class="primary" id="install">Install</button>
+        <button class="secondary" id="later">Not now</button>
+      </div>\`;
+    document.body.appendChild(root);
+    root.shadowRoot.getElementById('later').onclick = () => { localStorage.setItem(KEY, Date.now()); root.remove(); };
+    root.shadowRoot.getElementById('install').onclick = async () => {
+      if (deferred) { deferred.prompt(); const r = await deferred.userChoice; if (r.outcome === 'accepted') localStorage.setItem(KEY, 'installed'); }
+      root.remove();
+    };
+  }, isIOS ? 1200 : 900);
+})();
+</script>`;
+  const tags = `<link rel="manifest" href="/apps/${id}/manifest.webmanifest">
+<meta name="theme-color" content="${color}">
+<link rel="apple-touch-icon" href="/apps/${id}/icon-192.png">
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');</script>
+${prompt}`;
+  return html.replace(/<head[^>]*>/i, m => m + tags);
+}
+
+function drawIcon(color, initials) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = color || '#0A0A0B';
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 180px system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(initials.slice(0, 2).toUpperCase(), 256, 256);
+  return c.toDataURL('image/png');
+}
+
+async function importHtml(html, name) {
+  const id = slug(name) + '-' + Math.random().toString(36).slice(2, 7);
+  const color = '#0A0A0B';
+  const initials = (name || 'A').slice(0, 2);
+  const injected = inject(html, id, color, initials);
+  const manifest = {
+    name, short_name: initials, id: `/apps/${id}/`, start_url: `/apps/${id}/`, scope: `/apps/${id}/`,
+    display: 'standalone', background_color: color, theme_color: color,
+    icons: [
+      { src: `/apps/${id}/icon-192.png`, sizes: '192x192', type: 'image/png' },
+      { src: `/apps/${id}/icon-512.png`, sizes: '512x512', type: 'image/png' }
+    ]
+  };
+  const icon = drawIcon(color, initials);
+  const c = await openCache();
+  await c.put(`/apps/${id}/index.html`, new Response(injected, { headers: { 'Content-Type': 'text/html' } }));
+  await c.put(`/apps/${id}/source.html`, new Response(html, { headers: { 'Content-Type': 'text/html' } }));
+  await c.put(`/apps/${id}/manifest.webmanifest`, new Response(JSON.stringify(manifest), { headers: { 'Content-Type': 'application/manifest+json' } }));
+  await c.put(`/apps/${id}/icon-192.png`, await (await fetch(icon)).blob().then(b => new Response(b)));
+  await c.put(`/apps/${id}/icon-512.png`, await (await fetch(icon)).blob().then(b => new Response(b)));
+  const reg = await getRegistry();
+  reg.push({ id, name: name || id, color });
+  await saveRegistry(reg);
+  render();
+}
+
+async function render() {
+  const list = await getRegistry();
+  const el = document.getElementById('list');
+  el.innerHTML = list.map(a => `
+    <div class="card app">
+      <div><strong>${a.name}</strong><br><small>${a.id}</small></div>
+      <div>
+        <button onclick="openApp('${a.id}')">Open</button>
+        <button class="secondary" onclick="removeApp('${a.id}')">Remove</button>
+      </div>
+    </div>`).join('');
+}
+
+async function openApp(id) { location.href = `/apps/${id}/`; }
+async function removeApp(id) {
+  const c = await openCache();
+  const keys = await c.keys();
+  for (const k of keys) if (k.url.includes(`/apps/${id}/`)) await c.delete(k);
+  const reg = (await getRegistry()).filter(x => x.id !== id);
+  await saveRegistry(reg);
+  render();
+}
+
+document.getElementById('importBtn').onclick = async () => {
+  const file = document.getElementById('file').files[0];
+  const paste = document.getElementById('paste').value.trim();
+  let html, name = 'Imported';
+  if (file) {
+    html = await file.text();
+    name = file.name.replace(/\.html?$/i, '');
+  } else if (paste.startsWith('http')) {
+    html = await (await fetch(paste)).text();
+    name = new URL(paste).pathname.split('/').pop().replace(/\.html?$/i, '') || 'url';
+  } else if (paste) {
+    html = paste;
+  } else return;
+  await importHtml(html, name);
+  document.getElementById('paste').value = '';
+  document.getElementById('file').value = '';
+};
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+render();
+</script>
+</body>
+</html>
