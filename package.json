@@ -1,0 +1,11 @@
+{
+  "name": "pf1-app-installer",
+  "private": true,
+  "scripts": {
+    "serve": "npx serve -s . -p 3000",
+    "test": "node tests/e2e.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  }
+}
